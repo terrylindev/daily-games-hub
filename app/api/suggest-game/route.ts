@@ -51,6 +51,23 @@ ${description}
       });
       
       console.log('GitHub issue created:', response.data.number);
+
+      // The token owner is the author of every suggestion issue, so GitHub emails
+      // them on each close. Unsubscribe from the new issue to stop those emails.
+      // Needs the "notifications" scope on GITHUB_TOKEN. A failure must not block
+      // the suggestion.
+      try {
+        await octokit.graphql(
+          `mutation($id: ID!) {
+            updateSubscription(input: { subscribableId: $id, state: UNSUBSCRIBED }) {
+              subscribable { viewerSubscription }
+            }
+          }`,
+          { id: response.data.node_id }
+        );
+      } catch (error) {
+        console.error('Could not unsubscribe from issue notifications:', error);
+      }
       
       // If email is provided, save it to the database
       if (email) {
