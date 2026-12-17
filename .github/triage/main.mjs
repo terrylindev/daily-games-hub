@@ -13,6 +13,8 @@ const env = process.env;
 const [owner, repo] = (env.GITHUB_REPOSITORY || '/').split('/');
 const repoRef = { owner, repo };
 const WORK = 'work';
+// The Gemini free tier allows 15 requests per minute. One call per 4.5 s stays under it.
+const JUDGE_GAP_MS = 4500;
 const readJson = async (file) => JSON.parse(await readFile(file, 'utf8'));
 
 async function newOctokit() {
@@ -71,6 +73,7 @@ async function decideOne(item) {
   const blocked = classifyRender(page);
   if (blocked === 'dead_link') return { state: 'reject', code: 'dead_link' };
   if (blocked === 'review') return { state: 'review', code: 'render_blocked' };
+  await sleep(JUDGE_GAP_MS);
   const v = await judge(item.suggestion, page, { apiKey: env.GEMINI_API_KEY, model: env.GEMINI_MODEL });
   if (v.verdict === 'reject') return { state: 'reject', code: v.code };
   if (v.verdict === 'review') return { state: 'review', code: 'model_unsure' };
