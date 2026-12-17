@@ -20,5 +20,21 @@ test('judge returns the parsed verdict', async () => {
 });
 
 test('judge throws QuotaError on 429', async () => {
-  await assert.rejects(judge(s, r, opts(async () => ({ ok: false, status: 429 }))), QuotaError);
+  await assert.rejects(judge(s, r, { ...opts(async () => ({ ok: false, status: 429 })), retryDelays: [] }), QuotaError);
+});
+
+test('judge retries a 503 and then returns the verdict', async () => {
+  const body = { candidates: [{ content: { parts: [{ text: '{"verdict":"approve","code":"none"}' }] } }] };
+  const replies = [{ ok: false, status: 503 }, { ok: true, status: 200, json: async () => body }];
+  let calls = 0;
+  const v = await judge(s, r, { ...opts(async () => replies[calls++]), retryDelays: [0, 0] });
+  assert.equal(v.verdict, 'approve');
+  assert.equal(calls, 2);
+});
+
+test('judge throws QuotaError when every retry fails', async () => {
+  let calls = 0;
+  const always503 = async () => { calls++; return { ok: false, status: 503 }; };
+  await assert.rejects(judge(s, r, { ...opts(always503), retryDelays: [0, 0] }), QuotaError);
+  assert.equal(calls, 3);
 });
