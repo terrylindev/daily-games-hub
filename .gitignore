@@ -41,3 +41,6 @@ next-env.d.ts
 scripts/
 public/
 .claude/
+# suggestion triage
+.github/triage/node_modules/
+.github/triage/work/
