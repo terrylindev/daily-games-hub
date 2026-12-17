@@ -8,6 +8,7 @@ import { parseSuggestion } from './parse.mjs';
 import { CATEGORIES, staticCheck, findOlderDuplicate, findLookalike, classifyRender, siteDuplicate } from './checks.mjs';
 import { judge, QuotaError } from './judge.mjs';
 import { act } from './act.mjs';
+import { unsubscribe } from './subscription.mjs';
 
 const env = process.env;
 const [owner, repo] = (env.GITHUB_REPOSITORY || '/').split('/');
@@ -28,7 +29,8 @@ async function select() {
     ...repoRef, state: 'open', labels: 'game-suggestion', sort: 'created', direction: 'asc', per_page: 100,
   });
   const all = issues.filter((i) => !i.pull_request).map((i) => ({
-    number: i.number, labels: i.labels.map((l) => l.name), suggestion: parseSuggestion(i.body || ''),
+    number: i.number, nodeId: i.node_id, labels: i.labels.map((l) => l.name),
+    suggestion: parseSuggestion(i.body || ''),
   }));
   const limit = Number(env.TRIAGE_BATCH_LIMIT || 10);
   const batch = all.filter((i) => !i.labels.includes('needs-review')).slice(0, limit);
@@ -88,6 +90,7 @@ async function decide() {
   const expected = await readJson('expected.json');
   const gh = live ? await newOctokit() : null;
   const rows = [], approved = [], notes = [];
+  let unsubscribeFailures = 0;
   for (const item of queue) {
     let d;
     try {
@@ -98,7 +101,13 @@ async function decide() {
       break;
     }
     let state = d.state;
-    if (live && state !== 'skip') state = await act(gh, repoRef, item.number, d);
+    if (live && state !== 'skip') {
+      // Stop the close email to the issue author before the issue changes.
+      if (env.NOTIFICATIONS_TOKEN && d.state !== 'review' && !(await unsubscribe(item.nodeId, env.NOTIFICATIONS_TOKEN))) {
+        unsubscribeFailures++;
+      }
+      state = await act(gh, repoRef, item.number, d);
+    }
     const want = expected[item.number];
     const check = want ? (want === state ? 'match' : `MISMATCH (${want})`) : '';
     rows.push(`| #${item.number} | ${item.suggestion.name.replace(/\|/g, ' ')} | ${state} | ${d.code || ''} | ${check} |`);
@@ -111,6 +120,9 @@ async function decide() {
     if (!(await siteDuplicate(env.SITE_URL, item.suggestion))) {
       notes.push(`Warning: #${item.number} was approved but is not on the site. Look at the webhook deliveries.`);
     }
+  }
+  if (unsubscribeFailures) {
+    notes.push(`Warning: could not unsubscribe from ${unsubscribeFailures} issues. Look at the NOTIFICATIONS_TOKEN secret and its "notifications" scope.`);
   }
   const mismatches = rows.filter((r) => r.includes('MISMATCH')).length;
   const summary = [
