@@ -1,0 +1,56 @@
+name: Triage game suggestions
+
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Mode for this run
+        type: choice
+        options: [dry, live]
+        default: dry
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: triage-suggestions
+  cancel-in-progress: false
+
+jobs:
+  triage:
+    # TRIAGE_MODE: off = no runs, dry = print the table only, live = change issues.
+    if: ${{ vars.TRIAGE_MODE != 'off' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: .github/triage
+    env:
+      TRIAGE_MODE: ${{ inputs.mode || vars.TRIAGE_MODE || 'dry' }}
+      TRIAGE_BATCH_LIMIT: ${{ vars.TRIAGE_BATCH_LIMIT || '10' }}
+      SITE_URL: ${{ vars.SITE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: .github/triage/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npx playwright install --with-deps chromium
+      - name: Select issues
+        run: node main.mjs select
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Render pages (no secrets)
+        run: node main.mjs render
+      - name: Decide
+        run: node main.mjs decide
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
