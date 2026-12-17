@@ -44,8 +44,12 @@ export function parseVerdict(text) {
   return { verdict: 'review', code: null };
 }
 
-export async function judge(s, r, { apiKey, model, fetchFn = fetch }) {
-  const res = await fetchFn(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+// A 429 or 5xx is often short (model overloaded, per-minute limit). Wait and try
+// again before the run gives up.
+const RETRY_DELAYS_MS = [10000, 30000, 60000];
+
+export async function judge(s, r, { apiKey, model, fetchFn = fetch, retryDelays = RETRY_DELAYS_MS }) {
+  const request = {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
     body: JSON.stringify({
@@ -55,8 +59,16 @@ export async function judge(s, r, { apiKey, model, fetchFn = fetch }) {
       ] }],
       generationConfig: { responseMimeType: 'application/json', responseJsonSchema: SCHEMA },
     }),
-  });
-  if (res.status === 429 || res.status >= 500) throw new QuotaError(`Gemini returned ${res.status}`);
+  };
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+  let res;
+  for (let attempt = 0; ; attempt++) {
+    res = await fetchFn(url, request);
+    const busy = res.status === 429 || res.status >= 500;
+    if (!busy) break;
+    if (attempt >= retryDelays.length) throw new QuotaError(`Gemini returned ${res.status}`);
+    await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt]));
+  }
   if (!res.ok) throw new Error(`Gemini returned ${res.status}`);
   const data = await res.json();
   return parseVerdict(data?.candidates?.[0]?.content?.parts?.[0]?.text ?? '');
